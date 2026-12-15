@@ -34,6 +34,10 @@ public class JSONPart extends AJSONPartProvider {
     @JSONDescription("Properties for seats.")
     public JSONPartSeat seat;
 
+    @JSONRequired(dependentField = "type", dependentValues = {"radar"}, subField = "generic")
+    @JSONDescription("Properties for radar parts.")
+    public JSONPartRadar radar;
+
     @JSONRequired(dependentField = "type", dependentValues = {"gun"}, subField = "generic")
     @JSONDescription("Properties for guns.")
     public JSONPartGun gun;
@@ -75,7 +79,9 @@ public class JSONPart extends AJSONPartProvider {
         @JSONDescription("Interactable is a generic bucket for parts that can be interacted with.  These parts don't do anything to the vehicle.  Rather, they are mainly for player interaction.  They may display a GUI for the player to use, store items, or run tasks set by the player.  Exactly what they do depends on the interactionType parameter.")
         INTERACTABLE,
         @JSONDescription("Effectors are parts that effect the world they are in.  Different effectors do different things, but the one thing they have in common is they do something with blocks in the world.  Unlike interactable parts, they do not have any inventories or GUIs.  To have such functionality, they should be combined with an interactable part.  For example, a planter combined with a crate to hold seeds for the planter.")
-        EFFECTOR
+        EFFECTOR,
+        @JSONDescription("Scans for nearby entities. Slot minValue and maxValue apply to the radar's maxRange in blocks.")
+        RADAR
     }
 
     public static class JSONPartGeneric {
@@ -387,6 +393,46 @@ public class JSONPart extends AJSONPartProvider {
         public float heightScale;
     }
 
+    public static class JSONPartRadar {
+        @JSONRequired
+        @JSONDescription("Non-empty list of contact types. Use living, ground, aircraft or missile.")
+        public List<RadarTargetType> targetTypes;
+
+        @JSONRequired
+        @JSONDescription("Maximum number of simultaneous contacts across all types. The nearest contacts take priority.")
+        public int maxTargets;
+
+        @JSONDescription("Revolutions per minute around the part's local Y axis. 0 fixes the beam straight ahead.")
+        public double rpm;
+
+        @JSONDescription("Full horizontal beam width in degrees from 0 to 360. Defaults to 360.")
+        public double horizontalAngle = 360;
+
+        @JSONDescription("Full vertical beam width in degrees from 0 to 360. Values of 180 and above cover all elevations. Defaults to 360.")
+        public double verticalAngle = 360;
+
+        @JSONDescription("Minimum distance in blocks, inclusive.")
+        public double minRange;
+
+        @JSONRequired
+        @JSONDescription("Maximum distance in blocks, inclusive.")
+        public double maxRange;
+
+        @JSONDescription("Fraction of maxRange available through solid blocks. 0 blocks the signal and 1 ignores obstructions.")
+        public double blockPenetration;
+    }
+
+    public enum RadarTargetType {
+        @JSONDescription("Players and other living entities.")
+        LIVING,
+        @JSONDescription("Ground vehicles.")
+        GROUND,
+        @JSONDescription("Aircraft.")
+        AIRCRAFT,
+        @JSONDescription("Guided projectiles.")
+        MISSILE
+    }
+
     public static class JSONPartGun {
         @JSONDescription("If true, hides the dynamic aiming crosshair when this gun is selected. Defaults to false.")
         public boolean disableCrosshair;
@@ -549,7 +595,7 @@ public class JSONPart extends AJSONPartProvider {
         BORESIGHT,
         @JSONDescription("Goes where the player is pointed")
         MANUAL,
-        @JSONDescription("Goes where the radar tells it to.")
+        @JSONDescription("Only accepts contacts from active radar parts on the same multipart entity.")
         RADAR
     }
 
@@ -563,7 +609,9 @@ public class JSONPart extends AJSONPartProvider {
         @JSONDescription("Will lock either aircraft or ground vehicles. Hard targets.")
         HARD,
         @JSONDescription("Only locks on to players or mobs.")
-        SOFT
+        SOFT,
+        @JSONDescription("Only locks on to guided projectiles detected by a radar part.")
+        MISSILE
     }
 
     public static class JSONPartInteractable {

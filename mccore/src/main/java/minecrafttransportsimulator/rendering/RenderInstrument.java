@@ -135,8 +135,8 @@ public final class RenderInstrument {
 
     private static double getInstrumentVariableValue(AEntityD_Definable<?> entity, DurationDelayClock clock, String variable, double scaleFactor, float partialTicks) {
         double value;
-        if (ComputedVariable.isNumberedVariable(variable)) {
-            //Variable has a defined part index on it.  No modifications required.
+        if (ComputedVariable.isNumberedVariable(variable) || variable.startsWith("radar_") || variable.startsWith("!radar_")) {
+            //Unindexed radar readings aggregate all parts. A zero value is a valid reading.
             value = entity.getOrCreateVariable(variable).computeValue(partialTicks);
         } else {
             value = entity.getOrCreateVariable(variable + "_" + partNumber).computeValue(partialTicks);

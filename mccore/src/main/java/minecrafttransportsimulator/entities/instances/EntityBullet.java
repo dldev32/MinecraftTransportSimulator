@@ -14,6 +14,7 @@ import minecrafttransportsimulator.baseclasses.Explosion;
 import minecrafttransportsimulator.baseclasses.Point3D;
 import minecrafttransportsimulator.baseclasses.RotationMatrix;
 import minecrafttransportsimulator.blocks.components.ABlockBase.Axis;
+import minecrafttransportsimulator.entities.components.AEntityB_Existing;
 import minecrafttransportsimulator.entities.components.AEntityD_Definable;
 import minecrafttransportsimulator.entities.components.AEntityE_Interactable;
 import minecrafttransportsimulator.entities.components.AEntityF_Multipart;
@@ -72,6 +73,7 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
     private Point3D targetVector;
     private Point3D normalizedConeVector = new Point3D();
     private Point3D normalizedEntityVector = new Point3D();
+    private AEntityB_Existing radarTargeted;
     private PartEngine engineTargeted;
     private IWrapperEntity externalEntityTargeted;
     public HitType lastHit;
@@ -113,6 +115,7 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
     public EntityBullet(Point3D position, Point3D motion, RotationMatrix orientation, PartGun gun, int bulletNumber, Point3D targetPosition) {
         this(position, motion, orientation, gun, bulletNumber);
         this.targetPosition = targetPosition;
+        this.radarTargeted = gun.radarTarget;
     }
 
     /**
@@ -198,6 +201,12 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
             //Guidance code for missiles
             //First check to see if it can move yet
             if (definition.bullet.turnRate > 0 && !notAcceleratingYet) {
+                if (radarTargeted != null && (!radarTargeted.isValid
+                    || (radarTargeted instanceof EntityBullet && ((EntityBullet) radarTargeted).lastHit != null)
+                    || (radarTargeted instanceof EntityVehicleF_Physics && ((EntityVehicleF_Physics) radarTargeted).outOfHealth))) {
+                    radarTargeted = null;
+                    targetPosition = null;
+                }
                 //First, get target positions based on guidance method.
                 switch (definition.bullet.guidanceType) {
                     //Bullet will track whatever the gun was locked to, but if it can't see it,
@@ -210,7 +219,16 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
                     }
                     case SEMI_ACTIVE: {
                         //Gun must be locked to the target for the bullet to know where it is.
-                        if (externalEntityTargeted != null) {
+                        if (gun.definition.gun.lockOnType == LockOnType.RADAR && (radarTargeted != gun.radarTarget
+                            || externalEntityTargeted != gun.entityTarget || engineTargeted != gun.engineTarget || !gun.isValid)) {
+                            if (engineTargeted != null) {
+                                engineTargeted.vehicleOn.missilesIncoming.remove(this);
+                            }
+                            radarTargeted = null;
+                            engineTargeted = null;
+                            externalEntityTargeted = null;
+                            targetPosition = null;
+                        } else if (externalEntityTargeted != null) {
                             if (externalEntityTargeted.isValid()) {
                                 targetPosition.set(externalEntityTargeted.getPosition()).add(0, externalEntityTargeted.getBounds().heightRadius, 0);
                             } else if (gun.entityTarget == null) {

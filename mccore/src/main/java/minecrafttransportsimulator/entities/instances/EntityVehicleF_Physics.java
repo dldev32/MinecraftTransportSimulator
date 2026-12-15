@@ -1,5 +1,7 @@
 package minecrafttransportsimulator.entities.instances;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +13,6 @@ import minecrafttransportsimulator.baseclasses.ComputedVariable;
 import minecrafttransportsimulator.baseclasses.Point3D;
 import minecrafttransportsimulator.baseclasses.TowingConnection;
 import minecrafttransportsimulator.baseclasses.TransformationMatrix;
-import minecrafttransportsimulator.entities.components.AEntityB_Existing;
 import minecrafttransportsimulator.entities.components.AEntityG_Towable;
 import minecrafttransportsimulator.items.instances.ItemVehicle;
 import minecrafttransportsimulator.mcinterface.AWrapperWorld;
@@ -29,6 +30,9 @@ import minecrafttransportsimulator.systems.ConfigSystem;
  * @author don_bruce
  */
 public class EntityVehicleF_Physics extends AEntityVehicleE_Powered {
+    private final List<RadarContact> radarContacts = new ArrayList<>();
+    private long radarContactsTick = -1;
+
     //Aileron.
     public final ComputedVariable aileronInputVar;
     public final ComputedVariable aileronAngleVar;
@@ -790,6 +794,40 @@ public class EntityVehicleF_Physics extends AEntityVehicleE_Powered {
         }
     }
 
+    void invalidateRadarContacts() {
+        radarContactsTick = -1;
+    }
+
+    /** Merge legacy and installed radar displays once per tick, including radars on sub-parts. */
+    private List<RadarContact> getRadarContacts() {
+        if (radarContactsTick != ticksExisted) {
+            radarContactsTick = ticksExisted;
+            radarContacts.clear();
+            Set<Object> seen = new HashSet<>();
+            for (APart part : allParts) {
+                if (part instanceof PartRadar && ((PartRadar) part).isOperating()) {
+                    for (RadarContact contact : ((PartRadar) part).contacts) {
+                        if (seen.add(contact.living != null ? contact.living : contact.entity)) {
+                            radarContacts.add(contact);
+                        }
+                    }
+                }
+            }
+            for (EntityVehicleF_Physics aircraft : aircraftOnRadar) {
+                if (seen.add(aircraft)) {
+                    radarContacts.add(new RadarContact(aircraft));
+                }
+            }
+            for (EntityVehicleF_Physics ground : groundersOnRadar) {
+                if (seen.add(ground)) {
+                    radarContacts.add(new RadarContact(ground));
+                }
+            }
+            radarContacts.sort(Comparator.comparingDouble(contact -> contact.position().distanceTo(position)));
+        }
+        return radarContacts;
+    }
+
     @Override
     public ComputedVariable getOrCreateVariable(String variable) {
         //If we are a forwarded variable and are a connected trailer, do that now.
@@ -975,13 +1013,25 @@ public class EntityVehicleF_Physics extends AEntityVehicleE_Powered {
                         }
                         return 0;
                     }, false);
-                }else if (variable.startsWith("radar_")) {
+                } else if (variable.startsWith("radar_")) {
+                    if (ComputedVariable.isNumberedVariable(variable)) {
+                        //A final index addresses a radar slot. Don't fall back to another part's parent display.
+                        if (variable.substring(variable.lastIndexOf('_') + 1).matches("[1-9][0-9]{0,8}")) {
+                            ComputedVariable reading = super.createComputedVariable(variable, createDefaultIfNotPresent);
+                            if (reading != null && reading.entity instanceof PartRadar) {
+                                return reading;
+                            }
+                        }
+                        return new ComputedVariable(false);
+                    }
+                    ComputedVariable contact = RadarContact.createVariable(this, variable, this::getRadarContacts);
+                    if (contact != null) {
+                        return contact;
+                    }
                     final String[] parsedVariable = variable.split("_");
             
-                    //First check if we are seeing with our own radar, or being seen.
-                    //Variable is in the form of radar_X_variablename for inbound, radar_T_X_variablename for outbound.
-                    if(parsedVariable.length == 3) {
-                      //Inbound contact from another radar.
+                    //Inbound contact from another radar.
+                    if (parsedVariable.length == 3 && parsedVariable[1].matches("[1-9][0-9]{0,8}")) {
                         final int radarNumber = Integer.parseInt(parsedVariable[1]) - 1;
                         switch (parsedVariable[2]) {
                             case ("detected"):
@@ -999,78 +1049,7 @@ public class EntityVehicleF_Physics extends AEntityVehicleE_Powered {
                                 }, false);
                             }
                         }
-                    }else if(parsedVariable.length == 4) {
-                        //Outbound radar found, do logic.
-                        final List<EntityVehicleF_Physics> radarList;
-                        switch (parsedVariable[1]) {
-                            case ("aircraft"): {
-                                radarList = aircraftOnRadar;
-                                break;
-                            }
-                            case ("ground"): {
-                                radarList = groundersOnRadar;
-                                break;
-                            }
-                            default:
-                                //Invalid radar type.
-                                return new ComputedVariable(false);
-                        }
-                        
-                        final int radarNumber = Integer.parseInt(parsedVariable[2]) - 1;
-                        switch (parsedVariable[3]) {
-                            case ("distance"):
-                                return new ComputedVariable(this, variable, partialTicks -> {
-                                    if (radarNumber < radarList.size()) {
-                                        AEntityB_Existing contact = radarList.get(radarNumber);
-                                        return contact.position.distanceTo(position);
-                                    } else {
-                                        return 0;
-                                    }
-                                }, false);
-                            case ("direction"):
-                                return new ComputedVariable(this, variable, partialTicks -> {
-                                    if (radarNumber < radarList.size()) {
-                                        AEntityB_Existing contact = radarList.get(radarNumber);
-                                        double delta = Math.toDegrees(Math.atan2(-contact.position.z + position.z, -contact.position.x + position.x)) + 90 + orientation.angles.y;
-                                        while (delta < -180)
-                                            delta += 360;
-                                        while (delta > 180)
-                                            delta -= 360;
-                                        return delta;
-                                    } else {
-                                        return 0;
-                                    }
-                                }, false);
-                            case ("speed"):
-                                return new ComputedVariable(this, variable, partialTicks -> {
-                                    if (radarNumber < radarList.size()) {
-                                        AEntityB_Existing contact = radarList.get(radarNumber);
-                                        return contact.velocity;
-                                    } else {
-                                        return 0;
-                                    }
-                                }, false);
-                            case ("altitude"):
-                                return new ComputedVariable(this, variable, partialTicks -> {
-                                    if (radarNumber < radarList.size()) {
-                                        AEntityB_Existing contact = radarList.get(radarNumber);
-                                        return contact.position.y;
-                                    } else {
-                                        return 0;
-                                    }
-                                }, false);
-                            case ("angle"):
-                                return new ComputedVariable(this, variable, partialTicks -> {
-                                    if (radarNumber < radarList.size()) {
-                                        AEntityB_Existing contact = radarList.get(radarNumber);
-                                        return -Math.toDegrees(Math.atan2(-contact.position.y + position.y, Math.hypot(-contact.position.z + position.z, -contact.position.x + position.x))) + orientation.angles.x;
-                                    } else {
-                                        return 0;
-                                    }
-                                }, false);
-                        }
                     }
-                    
                     //Down here means bad variable format.
                     return new ComputedVariable(false);
                 }else {

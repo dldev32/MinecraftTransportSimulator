@@ -7,6 +7,7 @@ import minecrafttransportsimulator.items.instances.ItemPartGroundDevice;
 import minecrafttransportsimulator.items.instances.ItemPartGun;
 import minecrafttransportsimulator.items.instances.ItemPartInteractable;
 import minecrafttransportsimulator.items.instances.ItemPartPropeller;
+import minecrafttransportsimulator.items.instances.ItemPartRadar;
 import minecrafttransportsimulator.items.instances.ItemPartSeat;
 import minecrafttransportsimulator.packloading.PackParser;
 
@@ -46,6 +47,7 @@ public class InterfaceManager {
         PackParser.addItemPartCreator(ItemPartGun.CREATOR);
         PackParser.addItemPartCreator(ItemPartInteractable.CREATOR);
         PackParser.addItemPartCreator(ItemPartPropeller.CREATOR);
+        PackParser.addItemPartCreator(ItemPartRadar.CREATOR);
         PackParser.addItemPartCreator(ItemPartSeat.CREATOR);
     }
 }

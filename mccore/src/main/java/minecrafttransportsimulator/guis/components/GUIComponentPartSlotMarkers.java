@@ -368,6 +368,8 @@ public class GUIComponentPartSlotMarkers extends AGUIComponent {
                 return LanguageSystem.GUI_PART_SLOT_INTERACTABLE.getCurrentValue();
             case EFFECTOR:
                 return LanguageSystem.GUI_PART_SLOT_EFFECTOR.getCurrentValue();
+            case RADAR:
+                return LanguageSystem.GUI_PART_SLOT_RADAR.getCurrentValue();
             default:
                 return rawType == null || rawType.isEmpty() ? "?" : rawType.replace('_', ' ');
         }
@@ -450,6 +452,7 @@ public class GUIComponentPartSlotMarkers extends AGUIComponent {
         GUN,
         INTERACTABLE,
         EFFECTOR,
+        RADAR,
         UNKNOWN
     }
 }

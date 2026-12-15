@@ -14,6 +14,7 @@ import minecrafttransportsimulator.baseclasses.ComputedVariable;
 import minecrafttransportsimulator.baseclasses.Point3D;
 import minecrafttransportsimulator.baseclasses.RotationMatrix;
 import minecrafttransportsimulator.baseclasses.TransformationMatrix;
+import minecrafttransportsimulator.entities.components.AEntityB_Existing;
 import minecrafttransportsimulator.entities.components.AEntityF_Multipart;
 import minecrafttransportsimulator.items.components.AItemBase;
 import minecrafttransportsimulator.items.instances.ItemBullet;
@@ -24,6 +25,7 @@ import minecrafttransportsimulator.jsondefs.JSONAnimationDefinition.AnimationCom
 import minecrafttransportsimulator.jsondefs.JSONMuzzle;
 import minecrafttransportsimulator.jsondefs.JSONPart.InteractableComponentType;
 import minecrafttransportsimulator.jsondefs.JSONPart.LockOnType;
+import minecrafttransportsimulator.jsondefs.JSONPart.RadarTargetType;
 import minecrafttransportsimulator.jsondefs.JSONPart.TargetType;
 import minecrafttransportsimulator.jsondefs.JSONPartDefinition;
 import minecrafttransportsimulator.jsondefs.JSONText;
@@ -136,6 +138,8 @@ public class PartGun extends APart {
     private Point3D controllerRelativeLookVector = new Point3D();
     public IWrapperEntity entityTarget;
     public PartEngine engineTarget;
+    //Radar can also report MTS entities without an engine, such as a guided projectile.
+    AEntityB_Existing radarTarget;
     public Point3D targetPosition;
     public EntityBullet currentBullet;
     public final Set<EntityBullet> activeManualBullets = new HashSet<>();
@@ -161,9 +165,7 @@ public class PartGun extends APart {
     private final Point3D normalizedEntityVector = new Point3D();
     private final Point3D controllerCameraRelativeAngles = new Point3D();
 
-    //Track previous targets to detect changes for registration
-    private PartEngine prevEngineTarget = null;
-    private IWrapperEntity prevEntityTarget = null;
+    private EntityVehicleF_Physics previousVehicleTarget;
 
     //Global data.
     private static final int PITCH_RECOIL_CLAMPING = 80;
@@ -350,9 +352,7 @@ public class PartGun extends APart {
                     } else {
                         state = state.demote(GunState.ACTIVE);
                         currentController = null;
-                        entityTarget = null;
-                        engineTarget = null;
-                        updateTargetRegistration();
+                        clearTargets();
                     }
                 }
             }
@@ -378,6 +378,7 @@ public class PartGun extends APart {
 
                 if (currentController == null) {
                     state = state.demote(GunState.ACTIVE);
+                    clearTargets();
                     //If we are hand-held, we need to die since we aren't a valid gun.
                     if (isHandHeld) {
                         remove();
@@ -392,9 +393,7 @@ public class PartGun extends APart {
                 if (isRunningInCoaxialMode) {
                     state = state.demote(GunState.ACTIVE);
                     currentController = null;
-                    entityTarget = null;
-                    engineTarget = null;
-                    updateTargetRegistration();
+                    clearTargets();
                 }
             }
 
@@ -501,6 +500,8 @@ public class PartGun extends APart {
                                                 newBullet = new EntityBullet(bulletPosition, bulletVelocity, bulletOrientation, this, bulletsFired, entityTarget);
                                             } else if (engineTarget != null) {
                                                 newBullet = new EntityBullet(bulletPosition, bulletVelocity, bulletOrientation, this, bulletsFired, engineTarget);
+                                            } else if (radarTarget != null) {
+                                                newBullet = new EntityBullet(bulletPosition, bulletVelocity, bulletOrientation, this, bulletsFired, radarTarget.position);
                                             } else if (definition.gun.lockOnType == LockOnType.MANUAL) {
                                                 newBullet = new EntityBullet(bulletPosition, bulletVelocity, bulletOrientation, this, bulletsFired, targetPosition);
                                                 activeManualBullets.add(newBullet);
@@ -616,9 +617,7 @@ public class PartGun extends APart {
             //Inactive gun, set as such and set to default position if we have one.
             state = GunState.INACTIVE;
             isFiringActual = false;
-            entityTarget = null;
-            engineTarget = null;
-            updateTargetRegistration();
+            clearTargets();
             if (resetPosition) {
                 handleMovement(defaultYaw - internalOrientation.angles.y, defaultPitch - internalOrientation.angles.x);
             }
@@ -709,6 +708,7 @@ public class PartGun extends APart {
 
     @Override
     public void remove() {
+        clearTargets();
         clearCameraControl();
         super.remove();
     }
@@ -850,6 +850,9 @@ public class PartGun extends APart {
         //This makes them track better when the target is moving.
         //We only do this
         if (!(controller instanceof IWrapperPlayer)) {
+            if (engineTarget != null || radarTarget != null) {
+                clearTargets();
+            }
             //Get new target if we don't have one, or if we've gone 1 second and we have a closer target by 5 blocks.
             boolean checkForCloser = entityTarget != null && ticksExisted % 20 == 0;
             if (entityTarget == null || checkForCloser) {
@@ -892,10 +895,12 @@ public class PartGun extends APart {
             }
         } else {
             //Player-controlled gun.
-            //Check for a target for this gun if we have a lock-on missile.
-            //Only do this once every 1/2 second.
-            //First, check if the loaded bullet is guided
-            if (canLockTargetsVar.isActive || (lastLoadedBullet != null && lastLoadedBullet.definition.bullet.turnRate > 0)) {
+            boolean canLock = canLockTargetsVar.isActive || (lastLoadedBullet != null && lastLoadedBullet.definition.bullet.turnRate > 0);
+            if (!canLock) {
+                clearTargets();
+            } else if (definition.gun.lockOnType == LockOnType.RADAR) {
+                selectRadarContact(controller);
+            } else {
                 //We are the type of bullet to get a target, figure out if we need one, or we don't do auto-targeting.
                 //If we do auto-target, we need to create a vector to look though.
                 Point3D startPoint = null;
@@ -918,10 +923,6 @@ public class PartGun extends APart {
                         coneAngle = definition.gun.lockMaxAngle;
                         break;
                     }
-                    case RADAR: {
-                        //Set target here immediately.
-                        break;
-                    }
                     case MANUAL: {
                         //Don't do anything, we do this further on down in the code for all manual bullets.
                         //All we really need to do is make sure the target var is ready for operation.
@@ -932,11 +933,10 @@ public class PartGun extends APart {
                     }
                 }
 
-                //If we are the type of gun that needs to lock-on, try to do so now.
-                //First set targets to null to clear any existing targets.
-                engineTarget = null;
+                //Update the vehicle registration once after resolving the new contact.
                 entityTarget = null;
-                updateTargetRegistration();
+                engineTarget = null;
+                radarTarget = null;
 
                 //If we have a start point, it means we're a cone-based target system and need to find a target.
                 if (startPoint != null) {
@@ -999,8 +999,8 @@ public class PartGun extends APart {
                             }
                         }
                     }
-                    updateTargetRegistration();
                 }
+                updateTargetRegistration();
             }
 
             //If we have any manual bullets, do tracking for them.
@@ -1169,6 +1169,9 @@ public class PartGun extends APart {
      * Also sets {@link #targetVector} and {@link #targetAngles}
      */
     private boolean validateTarget(IWrapperEntity controller, IWrapperEntity target) {
+        if (definition.gun.lockOnType == LockOnType.RADAR && findRadarContact(controller, target) == null) {
+            return false;
+        }
         if (target.isValid()) {
             //Get vector from gun center to target.
             //Target we aim for the middle, as it's more accurate.
@@ -1492,10 +1495,9 @@ public class PartGun extends APart {
     public double getLockedOnDirection(){
         double direction = 0;
         Point3D referencePos = vehicleOn != null ? vehicleOn.position : position;
-        if (engineTarget != null) {
-            direction = Math.toDegrees(Math.atan2(-engineTarget.vehicleOn.position.z + referencePos.z, -engineTarget.vehicleOn.position.x + referencePos.x)) + 90 + orientation.angles.y;
-        } else if (entityTarget != null) {
-            direction = Math.toDegrees(Math.atan2(-entityTarget.getPosition().z + referencePos.z, -entityTarget.getPosition().x + referencePos.x)) + 90 + orientation.angles.y;
+        Point3D target = engineTarget != null ? engineTarget.vehicleOn.position : getLockedOnPosition();
+        if (target != null) {
+            direction = Math.toDegrees(Math.atan2(referencePos.z - target.z, referencePos.x - target.x)) + 90 + orientation.angles.y;
         }
         while (direction < -180)
             direction += 360;
@@ -1507,10 +1509,9 @@ public class PartGun extends APart {
     public double getLockedOnAngle(){
         double angle = 0;
         Point3D referencePos = vehicleOn != null ? vehicleOn.position : position;
-        if (engineTarget != null) {
-            angle = -Math.toDegrees(Math.atan2(-engineTarget.position.y + referencePos.y,Math.hypot(-engineTarget.position.z + referencePos.z,-engineTarget.position.x + referencePos.x))) + orientation.angles.x;
-        } else if (entityTarget != null) {
-            angle = -Math.toDegrees(Math.atan2(-entityTarget.getPosition().y + referencePos.y,Math.hypot(-entityTarget.getPosition().z + referencePos.z,-entityTarget.getPosition().x + referencePos.x))) + orientation.angles.x;
+        Point3D target = getLockedOnPosition();
+        if (target != null) {
+            angle = Math.toDegrees(Math.atan2(target.y - referencePos.y, Math.hypot(target.z - referencePos.z, target.x - referencePos.x))) + orientation.angles.x;
         }
         while (angle < -180)
             angle += 360;
@@ -1523,18 +1524,20 @@ public class PartGun extends APart {
         Point3D leadPoint = new Point3D();
         double ticksToTarget = 0;
         if (engineTarget != null) {
-            ticksToTarget = engineTarget.vehicleOn.position.distanceTo(position) / (muzzleVelocityVar.currentValue / 20D);
+            ticksToTarget = muzzleVelocityVar.currentValue != 0 ? engineTarget.vehicleOn.position.distanceTo(position) / (muzzleVelocityVar.currentValue / 20D) : 0;
             leadPoint.set(engineTarget.vehicleOn.position).addScaled(engineTarget.vehicleOn.motion, (engineTarget.vehicleOn.speedFactor) * ticksToTarget);
         } else if (entityTarget != null) {
-            ticksToTarget = entityTarget.getPosition().distanceTo(position) / (knockbackVar.currentValue / 20D);
+            ticksToTarget = knockbackVar.currentValue != 0 ? entityTarget.getPosition().distanceTo(position) / (knockbackVar.currentValue / 20D) : 0;
             leadPoint.set(entityTarget.getPosition()).addScaled(entityTarget.getVelocity(), ticksToTarget);
+        } else if (radarTarget != null) {
+            leadPoint.set(radarTarget.position);
         }
         return leadPoint;
     }
 
     public double getLeadPointDirection(){
         double direction = 0;
-        if (engineTarget != null || entityTarget != null) {
+        if (getLockedOnPosition() != null) {
             direction = Math.toDegrees(Math.atan2(-getLockedOnLeadPoint().z + position.z, -getLockedOnLeadPoint().x + position.x)) + 90 + orientation.angles.y;
         }
         while (direction < -180)
@@ -1558,34 +1561,98 @@ public class PartGun extends APart {
         return null;
     }
 
-    public double getLeadAngleY() {
-        double angle = 0;
-        Point3D referencePos = vehicleOn != null ? vehicleOn.position : position;
-        if(engineTarget != null) {
-            angle = (-Math.toDegrees(Math.atan2(-getLockedOnLeadPoint().y + position.y, Math.hypot(-getLockedOnLeadPoint().z + position.z, -getLockedOnLeadPoint().x + position.x))) + orientation.angles.x) - (-Math.toDegrees(Math.atan2(-engineTarget.position.y + referencePos.y, Math.hypot(-engineTarget.position.z + referencePos.z, -engineTarget.position.x + referencePos.x))) + orientation.angles.x);
-        } else if (entityTarget != null) {
-            angle = (-Math.toDegrees(Math.atan2(-getLockedOnLeadPoint().y + position.y, Math.hypot(-getLockedOnLeadPoint().z + position.z, -getLockedOnLeadPoint().x + position.x))) + orientation.angles.x) - (-Math.toDegrees(Math.atan2(-entityTarget.getPosition().y + referencePos.y, Math.hypot(-entityTarget.getPosition().z + referencePos.z, -entityTarget.getPosition().x + referencePos.x))) + orientation.angles.x);
-        }
-        return angle;
+    private double getLeadPointAngle() {
+        Point3D lead = getLockedOnLeadPoint();
+        return Math.toDegrees(Math.atan2(lead.y - position.y, Math.hypot(lead.z - position.z, lead.x - position.x))) + orientation.angles.x;
     }
 
-    /**
-     * Updates target registration. Call this whenever entityTarget or engineTarget changes.
-     */
-    private void updateTargetRegistration() {
-        // Check if engine target changed
-        if (engineTarget != prevEngineTarget) {
-            prevEngineTarget = engineTarget;
-            // Registers this gun with the target vehicle's gunsLockedOn list. I hope.
-            if (engineTarget != null && engineTarget.vehicleOn != null && engineTarget.vehicleOn != vehicleOn) {
-                AEntityVehicleE_Powered targetVehicle = engineTarget.vehicleOn;
-                if (!targetVehicle.gunsLockedOn.contains(this)) {
-                    targetVehicle.gunsLockedOn.add(this);
+    public double getLeadAngleY() {
+        return getLockedOnPosition() != null ? getLeadPointAngle() - getLockedOnAngle() : 0;
+    }
+
+    private boolean acceptsContact(RadarTargetType type) {
+        switch (definition.gun.targetType) {
+            case ALL:
+                return true;
+            case HARD:
+                return type == RadarTargetType.AIRCRAFT || type == RadarTargetType.GROUND;
+            case SOFT:
+                return type == RadarTargetType.LIVING;
+            case GROUND:
+                return type == RadarTargetType.GROUND;
+            case AIRCRAFT:
+                return type == RadarTargetType.AIRCRAFT;
+            case MISSILE:
+                return type == RadarTargetType.MISSILE;
+            default:
+                return false;
+        }
+    }
+
+    //NPCs may only validate an existing hostile candidate. Players select the closest compatible contact.
+    private RadarContact findRadarContact(IWrapperEntity controller, IWrapperEntity requiredLiving) {
+        RadarContact selected = null;
+        double closest = definition.gun.lockRange;
+        for (APart part : masterEntity.allParts) {
+            if (part instanceof PartRadar && ((PartRadar) part).isOperating()) {
+                for (RadarContact contact : ((PartRadar) part).contacts) {
+                    if (contact.living != controller && (requiredLiving == null || contact.living == requiredLiving)
+                        && contact.isValid() && acceptsContact(contact.type)) {
+                        double distance = position.distanceTo(contact.position());
+                        if (distance <= closest) {
+                            closest = distance;
+                            selected = contact;
+                        }
+                    }
                 }
             }
         }
-        // Note: entityTarget targets are players/mobs, not vehicles, so we don't register for those
-        prevEntityTarget = entityTarget;
+        return selected;
+    }
+
+    private void selectRadarContact(IWrapperEntity controller) {
+        RadarContact selected = findRadarContact(controller, null);
+        entityTarget = selected != null ? selected.living : null;
+        radarTarget = selected != null ? selected.entity : null;
+        engineTarget = null;
+        if (radarTarget instanceof EntityVehicleF_Physics) {
+            for (PartEngine engine : ((EntityVehicleF_Physics) radarTarget).engines) {
+                if (engine.isValid && !engine.isSpareVar.isActive && !engine.outOfHealth) {
+                    engineTarget = engine;
+                    radarTarget = null;
+                    break;
+                }
+            }
+        }
+        updateTargetRegistration();
+    }
+
+    private void clearTargets() {
+        entityTarget = null;
+        engineTarget = null;
+        radarTarget = null;
+        updateTargetRegistration();
+    }
+
+    private Point3D getLockedOnPosition() {
+        return entityTarget != null ? entityTarget.getPosition() : engineTarget != null ? engineTarget.position : radarTarget != null ? radarTarget.position : null;
+    }
+
+    EntityVehicleF_Physics getLockedOnVehicle() {
+        return engineTarget != null ? engineTarget.vehicleOn : radarTarget instanceof EntityVehicleF_Physics ? (EntityVehicleF_Physics) radarTarget : null;
+    }
+
+    private void updateTargetRegistration() {
+        EntityVehicleF_Physics vehicle = getLockedOnVehicle();
+        if (vehicle != previousVehicleTarget) {
+            if (previousVehicleTarget != null) {
+                previousVehicleTarget.gunsLockedOn.remove(this);
+            }
+            previousVehicleTarget = vehicle;
+            if (vehicle != null && vehicle != vehicleOn && !vehicle.gunsLockedOn.contains(this)) {
+                vehicle.gunsLockedOn.add(this);
+            }
+        }
     }
 
     @Override
@@ -1612,27 +1679,27 @@ public class PartGun extends APart {
             case ("gun_muzzleflash"):
                 return new ComputedVariable(this, variable, partialTicks -> firedThisTick && lastMillisecondFired + 25 < System.currentTimeMillis() ? 1 : 0, true);
             case ("gun_lockedon"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null || engineTarget != null ? 1 : 0, false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnPosition() != null ? 1 : 0, false);
             case ("gun_lockedon_x"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? entityTarget.getPosition().x : (engineTarget != null ? engineTarget.position.x : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnPosition() != null ? getLockedOnPosition().x : 0, false);
             case ("gun_lockedon_y"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? entityTarget.getPosition().y : (engineTarget != null ? engineTarget.position.y : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnPosition() != null ? getLockedOnPosition().y : 0, false);
             case ("gun_lockedon_z"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? entityTarget.getPosition().z : (engineTarget != null ? engineTarget.position.z : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnPosition() != null ? getLockedOnPosition().z : 0, false);
             case ("gun_lockedon_direction"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? getLockedOnDirection() : (engineTarget != null ? getLockedOnDirection() : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnDirection(), false);
             case ("gun_lockedon_angle"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? getLockedOnAngle() : (engineTarget != null ? getLockedOnAngle() : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnAngle(), false);
             case ("gun_lockedon_leadpoint_direction"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? getLeadPointDirection() : (engineTarget != null ? getLeadPointDirection() : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLeadPointDirection(), false);
             case ("gun_lockedon_leadpoint_angle"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? (-Math.toDegrees(Math.atan2(-getLockedOnLeadPoint().y + position.y, Math.hypot(-getLockedOnLeadPoint().z + position.z, -getLockedOnLeadPoint().x + position.x))) + orientation.angles.x) : (engineTarget != null ? (-Math.toDegrees(Math.atan2(-getLockedOnLeadPoint().y + position.y, Math.hypot(-getLockedOnLeadPoint().z + position.z, -getLockedOnLeadPoint().x + position.x))) + orientation.angles.x) : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnPosition() != null ? getLeadPointAngle() : 0, false);
             case ("gun_lockedon_distance"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? entityTarget.getPosition().distanceTo(position) : (engineTarget != null ? engineTarget.position.distanceTo(position) : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLockedOnPosition() != null ? getLockedOnPosition().distanceTo(position) : 0, false);
             case ("gun_lockedon_leadangle_x"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? (getLeadPointDirection() - getLockedOnDirection()) : (engineTarget != null ? (getLeadPointDirection() - getLockedOnDirection()) : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLeadPointDirection() - getLockedOnDirection(), false);
             case ("gun_lockedon_leadangle_y"):
-                return new ComputedVariable(this, variable, partialTicks -> entityTarget != null ? getLeadAngleY() : (engineTarget != null ? getLeadAngleY() : 0), false);
+                return new ComputedVariable(this, variable, partialTicks -> getLeadAngleY(), false);
             case ("gun_pitch"):
                 return new ComputedVariable(this, variable, partialTicks -> partialTicks != 0 ? prevInternalOrientation.angles.x + (internalOrientation.angles.x - prevInternalOrientation.angles.x) * partialTicks : internalOrientation.angles.x, true);
             case ("gun_yaw"):
@@ -1690,7 +1757,7 @@ public class PartGun extends APart {
     @Override
     public String getRawTextVariableValue(JSONText textDef, float partialTicks) {
         if (textDef.variableName.equals("gun_lockedon_name")) {
-            return entityTarget != null ? entityTarget.getName() : (engineTarget != null ? engineTarget.masterEntity.toString() : "");
+            return entityTarget != null ? entityTarget.getName() : engineTarget != null ? engineTarget.masterEntity.toString() : radarTarget != null ? radarTarget.toString() : "";
         }
 
         return super.getRawTextVariableValue(textDef, partialTicks);

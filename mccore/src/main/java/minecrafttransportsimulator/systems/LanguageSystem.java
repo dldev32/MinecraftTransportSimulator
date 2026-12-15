@@ -291,6 +291,7 @@ public class LanguageSystem {
     public static final LanguageEntry GUI_PART_SLOT_GUN = new LanguageEntry("gui.parttype.gun", "Gun");
     public static final LanguageEntry GUI_PART_SLOT_INTERACTABLE = new LanguageEntry("gui.parttype.interactable", "Interactable");
     public static final LanguageEntry GUI_PART_SLOT_EFFECTOR = new LanguageEntry("gui.parttype.effector", "Effector");
+    public static final LanguageEntry GUI_PART_SLOT_RADAR = new LanguageEntry("gui.parttype.radar", "Radar");
 
     public static final LanguageEntry GUI_PANEL_TRIM_ROLL = new LanguageEntry("gui.panel.trim_roll", "ROLL TRIM");
     public static final LanguageEntry GUI_PANEL_TRIM_PITCH = new LanguageEntry("gui.panel.trim_pitch", "PITCH TRIM");
@@ -489,6 +490,9 @@ public class LanguageSystem {
     public static final LanguageEntry ITEMINFO_PROPELLER_DYNAMICPITCH = new LanguageEntry("iteminfo.propeller.dynamicPitch", "Dynamic Pitch");
     public static final LanguageEntry ITEMINFO_PROPELLER_PITCH = new LanguageEntry("iteminfo.propeller.pitch", "Pitch: ");
     public static final LanguageEntry ITEMINFO_PROPELLER_DIAMETER = new LanguageEntry("iteminfo.propeller.diameter", "Diameter: ");
+
+    public static final LanguageEntry ITEMINFO_RADAR_RANGE = new LanguageEntry("iteminfo.radar.range", "Range (blocks): ");
+    public static final LanguageEntry ITEMINFO_RADAR_MAXTARGETS = new LanguageEntry("iteminfo.radar.maxTargets", "Maximum contacts: ");
 
     public static final LanguageEntry ITEMINFO_GUN_DIAMETER = new LanguageEntry("iteminfo.gun.diameter", "Barrel Diameter (mm): ");
     public static final LanguageEntry ITEMINFO_GUN_CASERANGE = new LanguageEntry("iteminfo.gun.caseRange", "Case Range (mm): ");

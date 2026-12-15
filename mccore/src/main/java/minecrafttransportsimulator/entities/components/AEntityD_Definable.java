@@ -26,6 +26,7 @@ import minecrafttransportsimulator.blocks.components.ABlockBase.BlockMaterial;
 import minecrafttransportsimulator.entities.instances.APart;
 import minecrafttransportsimulator.entities.instances.EntityParticle;
 import minecrafttransportsimulator.entities.instances.EntityVehicleF_Physics;
+import minecrafttransportsimulator.entities.instances.PartRadar;
 import minecrafttransportsimulator.entities.instances.PartSeat;
 import minecrafttransportsimulator.items.components.AItemPack;
 import minecrafttransportsimulator.items.components.AItemSubTyped;
@@ -189,7 +190,7 @@ public abstract class AEntityD_Definable<JSONDefinition extends AJSONMultiModelP
      **/
     public AItemPack<? extends AJSONItem> lastOpenedItem;
 
-    //Radar lists.  Only updated once a tick.  Created when first requested via animations.
+    //Vehicle contacts used by the legacy radar and by incoming radar indicators.
     public final List<EntityVehicleF_Physics> aircraftOnRadar = new ArrayList<>();
     public final List<EntityVehicleF_Physics> groundersOnRadar = new ArrayList<>();
     private final Comparator<AEntityB_Existing> entityComparator = new Comparator<AEntityB_Existing>() {
@@ -439,8 +440,8 @@ public abstract class AEntityD_Definable<JSONDefinition extends AJSONMultiModelP
         }
         playerCraftedItem = false;
 
-        //Only update radar once a second, and only if we requested it via variables.
-        if (definition.general.radarRange > 0 && ticksExisted % 20 == 0) {
+        //Legacy pack radar. Dedicated parts publish their own contacts after alignment.
+        if (definition.general.radarRange > 0 && !(this instanceof PartRadar) && ticksExisted % 20 == 0) {
             Collection<EntityVehicleF_Physics> allVehicles = world.getEntitiesOfType(EntityVehicleF_Physics.class);
             aircraftOnRadar.clear();
             groundersOnRadar.clear();

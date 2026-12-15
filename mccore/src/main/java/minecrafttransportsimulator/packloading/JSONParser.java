@@ -597,6 +597,7 @@ public class JSONParser {
                     partDefinition.engine = loadedPartDefinition.engine;
                     partDefinition.ground = loadedPartDefinition.ground;
                     partDefinition.propeller = loadedPartDefinition.propeller;
+                    partDefinition.radar = loadedPartDefinition.radar;
                     partDefinition.seat = loadedPartDefinition.seat;
                     partDefinition.gun = loadedPartDefinition.gun;
                     partDefinition.interactable = loadedPartDefinition.interactable;
