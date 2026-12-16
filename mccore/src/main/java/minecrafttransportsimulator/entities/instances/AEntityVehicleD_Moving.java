@@ -1138,13 +1138,13 @@ abstract class AEntityVehicleD_Moving extends AEntityVehicleC_Colliding {
                         if (definition.motorized.crashSpeedMax > 0) {
                             if (hitBlock) {
                                 double scaledVelocity = velocity * 20;
-                                if (crashDebounce == 0 && scaledVelocity > definition.motorized.crashSpeedMin) {
-                                    double damage = definition.general.health * (scaledVelocity - definition.motorized.crashSpeedMin) / (definition.motorized.crashSpeedMax - definition.motorized.crashSpeedMin) * ConfigSystem.settings.damage.blockCrashDamageFactor.value;
-                                    if (damage >= definition.general.health) {
+                                if (healthVar.isActive && crashDebounce == 0 && scaledVelocity > definition.motorized.crashSpeedMin) {
+                                    double damage = healthVar.currentValue * (scaledVelocity - definition.motorized.crashSpeedMin) / (definition.motorized.crashSpeedMax - definition.motorized.crashSpeedMin) * ConfigSystem.settings.damage.blockCrashDamageFactor.value;
+                                    if (damage >= healthVar.currentValue) {
                                         if (scaledVelocity > definition.motorized.crashSpeedDestroyed) {
                                             destroyThisHit = true;
                                         } else {
-                                            attack(new Damage(definition.general.health, null, null, null, null));
+                                            attack(new Damage(healthVar.currentValue, null, null, null, null));
                                         }
                                     } else {
                                         attack(new Damage(damage, null, null, null, null));

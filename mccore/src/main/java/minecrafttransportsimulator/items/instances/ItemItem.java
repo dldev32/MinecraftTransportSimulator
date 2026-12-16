@@ -438,7 +438,7 @@ public class ItemItem extends AItemPack<JSONItem> implements IItemEntityInteract
                                     ((PartEngine) entity).hoursVar.setTo(0, true);
                                 }
                                 entity.repairCooldownTicks = 200;
-                                InterfaceManager.packetInterface.sendToPlayer(new PacketPlayerChatMessage(player, LanguageSystem.INTERACT_REPAIR_PASS, new Object[] { amountRepaired, entity.definition.general.health - newDamage, entity.definition.general.health }), player);
+                                InterfaceManager.packetInterface.sendToPlayer(new PacketPlayerChatMessage(player, LanguageSystem.INTERACT_REPAIR_PASS, new Object[] { amountRepaired, entity.getRemainingHealth(), entity.healthVar.currentValue }), player);
                                 entity.repairedVar.setActive(true, true);
                                 if (!player.isCreative()) {
                                     player.getInventory().removeFromSlot(player.getHotbarIndex(), 1);

@@ -109,6 +109,7 @@ public abstract class AEntityE_Interactable<JSONDefinition extends AJSONInteract
 
     //Variables
     public static final String DAMAGE_VARIABLE = "damage";
+    public final ComputedVariable healthVar;
   	public final ComputedVariable damageVar;
   	//Although we can't tow anything, we could have a request for something to tow, so this is defined here. 
     public final ComputedVariable towingConnectionVar;
@@ -204,18 +205,35 @@ public abstract class AEntityE_Interactable<JSONDefinition extends AJSONInteract
             }
         }
 
+        addVariable(this.healthVar = new ComputedVariable(this, "health"));
+        healthVar.setTo(definition.general.health, false);
         addVariable(this.damageVar = new ComputedVariable(this, DAMAGE_VARIABLE, data));
         addVariable(this.towingConnectionVar = new ComputedVariable(this, "connection_requested", data));
         addVariable(this.playerCursorHoveredVar = new ComputedVariable(this, "player_cursor_hovered"));
         //Need to set this to prevent state-changes on load.
-        outOfHealth = damageVar.currentValue == definition.general.health && definition.general.health != 0;
+        updateHealthState();
+    }
+
+    @Override
+    public void setVariableDefaults() {
+        super.setVariableDefaults();
+        healthVar.setTo(definition.general.health, false);
+    }
+
+    private void updateHealthState() {
+        //A modifier may lower the maximum below the damage already sustained.
+        outOfHealth = healthVar.isActive && damageVar.currentValue >= healthVar.currentValue;
+    }
+
+    public double getRemainingHealth() {
+        return Math.max(0, healthVar.currentValue - damageVar.currentValue);
     }
 
     @Override
     public void update() {
         super.update();
         world.beginProfiling("EntityE_Level", true);
-        outOfHealth = damageVar.currentValue == definition.general.health && definition.general.health != 0;
+        updateHealthState();
         world.endProfiling();
     }
 
@@ -229,7 +247,7 @@ public abstract class AEntityE_Interactable<JSONDefinition extends AJSONInteract
     public ComputedVariable createComputedVariable(String variable, boolean createDefaultIfNotPresent) {
         switch (variable) {
             case ("damage_percent"):
-                return new ComputedVariable(this, variable, partialTicks -> damageVar.currentValue/ definition.general.health, false);
+                return new ComputedVariable(this, variable, partialTicks -> healthVar.isActive ? Math.min(1, damageVar.currentValue / healthVar.currentValue) : 0, false);
             case ("damage_totaled"):
                 return new ComputedVariable(this, variable, partialTicks -> outOfHealth ? 1 : 0, false);
             default:
@@ -325,9 +343,12 @@ public abstract class AEntityE_Interactable<JSONDefinition extends AJSONInteract
      * Only call this method on the server: clients will update via variable packets.
      */
     public void damageCollisionBox(BoundingBox box, double damageAmount) {
+        if (box.groupDef.health == 0) {
+            return;
+        }
         ComputedVariable variable = getOrCreateVariable("collision_" + (definition.collisionGroups.indexOf(box.groupDef) + 1) + "_damage");
         double currentDamage = variable.currentValue + damageAmount;
-        if (currentDamage > box.groupDef.health) {
+        if (currentDamage >= box.groupDef.health) {
             double amountActuallyNeeded = damageAmount - (currentDamage - box.groupDef.health);
             currentDamage = box.groupDef.health;
             InterfaceManager.packetInterface.sendToAllClients(new PacketEntityVariableIncrement(variable, amountActuallyNeeded));
@@ -405,17 +426,17 @@ public abstract class AEntityE_Interactable<JSONDefinition extends AJSONInteract
      */
     public void attack(Damage damage) {
         if (!damage.isWater && !(damage.isExplosion && ignoreExplosiveDamage() && !damage.bypassesIgnoredExplosiveDamage)) {
-            if (!outOfHealth) {
+            if (healthVar.isActive && damageVar.currentValue < healthVar.currentValue) {
                 double currentDamage = damageVar.currentValue + damage.amount;
-                if (currentDamage > definition.general.health) {
-                    currentDamage = definition.general.health;
-                    InterfaceManager.packetInterface.sendToAllClients(new PacketEntityVariableSet(damageVar, definition.general.health));
+                if (currentDamage >= healthVar.currentValue) {
+                    currentDamage = healthVar.currentValue;
+                    InterfaceManager.packetInterface.sendToAllClients(new PacketEntityVariableSet(damageVar, currentDamage));
                 } else {
-                    InterfaceManager.packetInterface.sendToAllClients(new PacketEntityVariableIncrement(damageVar, damage.amount, 0, definition.general.health));
+                    InterfaceManager.packetInterface.sendToAllClients(new PacketEntityVariableIncrement(damageVar, damage.amount, 0, healthVar.currentValue));
                 }
                 damageVar.setTo(currentDamage, false);
-                outOfHealth = currentDamage == definition.general.health && definition.general.health != 0;
             }
+            updateHealthState();
         }
     }
 
