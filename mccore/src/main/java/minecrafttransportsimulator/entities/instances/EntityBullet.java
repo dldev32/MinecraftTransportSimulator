@@ -2,6 +2,8 @@ package minecrafttransportsimulator.entities.instances;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 
@@ -69,6 +71,9 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
     public double targetDistance;
     private double distanceTraveled;
     public double armorPenetrated;
+    //Absolute bullet age, including the fraction of the tick at which armor was penetrated.
+    private double fuzeDetonationTick = Double.POSITIVE_INFINITY;
+    private List<BoundingBox> penetratedArmor;
 
     private Point3D targetVector;
     private Point3D normalizedConeVector = new Point3D();
@@ -325,9 +330,12 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
                 double amount = (definition.bullet.types.contains(BulletType.HEAT) || initialVelocity == 0 ? 1D : velocity / initialVelocity) * definition.bullet.damage * ConfigSystem.settings.damage.bulletDamageFactor.value * ConfigSystem.settings.damage.packBulletDamageFactors.value.get(definition.packID);
                 Damage damage = new Damage(gun, definition.bullet, boundingBox, amount);
 
+                //A plate can span several ticks. Its exit face is not a second hit.
+                if (penetratedArmor != null) {
+                    penetratedArmor.removeIf(box -> !box.isPointInside(position, null));
+                }
+
                 //Declare variables that may be used for hit logic.
-                AEntityF_Multipart<?> hitMultipart = null;
-                Collection<BoundingBoxHitResult> hitMultipartBoxes = null;
                 IWrapperEntity hitExternalEntity = null;
                 Point3D hitExternalEntityPosition = null;
                 hitBlock = world.getBlockHit(position, motion);
@@ -363,62 +371,24 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
                     hitBlock = null;
                 }
 
-                //Populate multiparts for following functions.
-                //Check for collided internal entities.
-                //This is a bit more involved, as we need to check all possible types and check hitbox distance.
+                //A block or living entity ends the path even if earlier armor is penetrated.
+                Point3D stoppingPoint = hitExternalEntity != null ? hitExternalEntityPosition : hitBlock != null ? hitBlock.hitPosition : null;
+                if (stoppingPoint != null) {
+                    endPoint = stoppingPoint;
+                }
+
                 BoundingBox bulletMovementBounds = new BoundingBox(position, endPoint);
                 multiparts.clear();
                 world.populateWithEntitiesInBounds(multiparts, bulletMovementBounds);
-                for (AEntityF_Multipart<?> multipart : multiparts) {
-                    //Don't attack the entity that has the gun that fired us.
-                    if (!multipart.allParts.contains(gun)) {
-                        Collection<BoundingBoxHitResult> hitResults = multipart.getHitBoxes(position, endPoint, bulletMovementBounds, true);
-                        if (hitResults != null) {
-                            //Check boxes hit in the last-found multipart against each other to pick the closest part.
-                            boolean anyHitboxCanBeHit = false;
-                            for (BoundingBoxHitResult hitResult : hitResults) {
-                                boolean hitboxCanBeHit = true;
-
-                                //Check the prior multipart, if any of its hit hitboxes are closer, we can't be hit.
-                                if(hitMultipart != null) {
-                                    for (BoundingBoxHitResult oldHitResult : hitMultipartBoxes) {
-                                        if (position.isFirstCloserThanSecond(oldHitResult.position, hitResult.position)) {
-                                            hitboxCanBeHit = false;
-                                            break;
-                                        }
-                                    }
-                                    if (!hitboxCanBeHit) {
-                                        break;
-                                    }
-                                }
-                                
-                                //Can't hit hitboxes behind blocks.
-                                if (hitboxCanBeHit && hitBlock != null && position.isFirstCloserThanSecond(hitBlock.hitPosition, hitResult.position)) {
-                                    hitboxCanBeHit = false;
-                                }
-
-                                //Can't hit hitboxes behind other entities.
-                                if (hitboxCanBeHit && hitExternalEntityPosition != null && position.isFirstCloserThanSecond(hitExternalEntityPosition, hitResult.position)) {
-                                    hitboxCanBeHit = false;
-                                }
-
-                                if (hitboxCanBeHit) {
-                                    anyHitboxCanBeHit = true;
-                                    break;
-                                }
-                            }
-
-                            if (anyHitboxCanBeHit) {
-                                hitMultipart = multipart;
-                                hitMultipartBoxes = hitResults;
-                            }
-                        }
-                    }
+                if (attackMultiparts(damage, endPoint, bulletMovementBounds)) {
+                    hitBlock = null;
+                    return;
                 }
 
-                //At this point, whatever we have to attack should be attacked.
-                //First attack the entity, since the bullet could go through it and hit a entity or block on the other side.
-                if (hitMultipart != null && hitMultipart.attackProjectile(damage, this, hitMultipartBoxes) != null) {
+                //The fuze may have started partway through this very tick.
+                if (fuzeExpiresBefore(stoppingPoint)) {
+                    hitBlock = null;
+                    burstAt(position.copy().addScaled(motion, fuzeDetonationTick - ticksExisted));
                     return;
                 }
                 
@@ -542,17 +512,9 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
                 }
 
                 //Didn't hit a block either. Check the air-burst time, if it was used.
-                if (definition.bullet.airBurstDelay != 0) {
-                    if (ticksExisted > definition.bullet.airBurstDelay) {
-                        if (world.isClient()) {
-                            InterfaceManager.packetInterface.sendToServer(new PacketEntityBulletHitGeneric(gun, bulletNumber, position, getImpactOrientation(), Axis.NONE, HitType.BURST));
-                            waitingOnActionPacket = true;
-                        } else {
-                            performGenericHitLogic(gun, bulletNumber, position, getImpactOrientation(), Axis.NONE, HitType.BURST);
-                        }
-                        displayDebugMessage("BURST");
-                        return;
-                    }
+                if (definition.bullet.airBurstDelay != 0 && ticksExisted > definition.bullet.airBurstDelay) {
+                    burstAt(position);
+                    return;
                 }
             }
 
@@ -605,7 +567,117 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
      * the first collision, while HEAT always stops, including when the impact fuze is disabled.
      */
     public boolean shouldStopOnImpact() {
-        return definition.bullet.types.contains(BulletType.HEAT) || (definition.bullet.impactFuze && (definition.bullet.types.contains(BulletType.EXPLOSIVE) || definition.bullet.fragmentCount > 0));
+        return definition.bullet.types.contains(BulletType.HEAT) || (definition.bullet.impactFuze && hasPayload());
+    }
+
+    private boolean hasPayload() {
+        return definition.bullet.types.contains(BulletType.EXPLOSIVE) || definition.bullet.fragmentCount > 0;
+    }
+
+    private boolean hasDelayedFuze() {
+        return !definition.bullet.impactFuze && definition.bullet.fuzeDelay > 0 && hasPayload() && !definition.bullet.types.contains(BulletType.HEAT);
+    }
+
+    private boolean attackMultiparts(Damage damage, Point3D endPoint, BoundingBox bounds) {
+        AEntityF_Multipart<?> nearest = null;
+        Collection<BoundingBoxHitResult> nearestHits = null;
+        List<MultipartHit> orderedHits = null;
+        for (AEntityF_Multipart<?> multipart : multiparts) {
+            if (multipart.allParts.contains(gun)) {
+                continue;
+            }
+            Collection<BoundingBoxHitResult> hits = multipart.getHitBoxes(position, endPoint, bounds, true);
+            if (hits == null) {
+                continue;
+            }
+            if (multiparts.size() > 1 && hasDelayedFuze()) {
+                //The shot can pass through several vehicles before the timer expires.
+                if (orderedHits == null) {
+                    orderedHits = new ArrayList<>();
+                }
+                for (BoundingBoxHitResult hit : hits) {
+                    orderedHits.add(new MultipartHit(multipart, hit));
+                }
+            } else if (nearestHits == null || position.isFirstCloserThanSecond(hits.iterator().next().position, nearestHits.iterator().next().position)) {
+                //getHitBoxes already sorts each vehicle's hits by distance.
+                nearest = multipart;
+                nearestHits = hits;
+            }
+        }
+        if (orderedHits != null) {
+            orderedHits.sort(Comparator.comparingDouble(entry -> position.distanceTo(entry.hit.position)));
+            for (MultipartHit entry : orderedHits) {
+                if (fuzeExpiresBefore(entry.hit.position)) {
+                    break;
+                }
+                if (entry.multipart.attackProjectile(damage, this, Collections.singletonList(entry.hit)) != null) {
+                    return true;
+                }
+            }
+        }
+        return nearest != null && nearest.attackProjectile(damage, this, nearestHits) != null;
+    }
+
+    private static class MultipartHit {
+        final AEntityF_Multipart<?> multipart;
+        final BoundingBoxHitResult hit;
+
+        MultipartHit(AEntityF_Multipart<?> multipart, BoundingBoxHitResult hit) {
+            this.multipart = multipart;
+            this.hit = hit;
+        }
+    }
+
+    public void onArmorPenetrated(BoundingBoxHitResult hit) {
+        if (hasDelayedFuze()) {
+            if (penetratedArmor == null) {
+                //Count only the part of this tick after the first penetration.
+                double speed = motion.length();
+                double hitFraction = speed > 0 ? position.distanceTo(hit.position) / speed : 0;
+                fuzeDetonationTick = ticksExisted + hitFraction + definition.bullet.fuzeDelay;
+                penetratedArmor = new ArrayList<>();
+            }
+            penetratedArmor.add(hit.box);
+        }
+    }
+
+    public boolean hasPenetrated(BoundingBox box) {
+        return penetratedArmor != null && penetratedArmor.contains(box);
+    }
+
+    /**
+     * A null hit means the path is clear for the rest of the tick.
+     * A contact at the exact detonation point still counts as a hit.
+     */
+    public boolean fuzeExpiresBefore(Point3D hitPosition) {
+        double remaining = fuzeDetonationTick - ticksExisted;
+        return remaining <= 1D && (hitPosition == null || position.distanceTo(hitPosition) > motion.length() * remaining);
+    }
+
+    private void burstAt(Point3D burstPosition) {
+        Point3D fragmentOrigin = burstPosition;
+        if (penetratedArmor != null && definition.bullet.fragmentCount > 0) {
+            for (BoundingBox box : penetratedArmor) {
+                if (box.isPointInside(fragmentOrigin, null)) {
+                    fragmentOrigin = getArmorExit(box, fragmentOrigin, motion.copy().normalize());
+                }
+            }
+        }
+        if (world.isClient()) {
+            InterfaceManager.packetInterface.sendToServer(new PacketEntityBulletHitGeneric(gun, bulletNumber, burstPosition, getImpactOrientation(), Axis.NONE, HitType.BURST, fragmentOrigin, (ItemBullet) cachedItem));
+            waitingOnActionPacket = true;
+        } else {
+            performGenericHitLogic(gun, bulletNumber, burstPosition, getImpactOrientation(), Axis.NONE, HitType.BURST, fragmentOrigin, (ItemBullet) cachedItem);
+        }
+        displayDebugMessage("BURST");
+    }
+
+    //Start fragments behind a penetrated plate, even if a short delay expires inside its box.
+    private static Point3D getArmorExit(BoundingBox box, Point3D start, Point3D direction) {
+        Point3D inside = start.copy().addScaled(direction, 0.0001D);
+        double boxDiameter = 2D * (box.widthRadius + box.heightRadius + box.depthRadius) + 1D;
+        BoundingBoxHitResult exit = box.getIntersection(inside, start.copy().addScaled(direction, boxDiameter));
+        return exit != null ? exit.position.copy().addScaled(direction, 0.0001D) : inside;
     }
 
     public double getArmorPenetration() {
@@ -625,14 +697,10 @@ public class EntityBullet extends AEntityD_Definable<JSONBullet> {
         RotationMatrix impactOrientation = getImpactOrientation();
         Point3D fragmentOrigin = null;
         if (penetrated) {
-            fragmentOrigin = hit.position.copy().addScaled(direction, 0.0001D);
             if (hit.box.groupDef != null && (hit.box.groupDef.armorThickness > 0 || hit.box.groupDef.heatArmorThickness > 0)) {
-                //Start behind this plate, so fragments do not hit the plate that was just penetrated.
-                double boxDiameter = 2D * (hit.box.widthRadius + hit.box.heightRadius + hit.box.depthRadius) + 1D;
-                BoundingBoxHitResult exit = hit.box.getIntersection(fragmentOrigin, hit.position.copy().addScaled(direction, boxDiameter));
-                if (exit != null) {
-                    fragmentOrigin = exit.position.copy().addScaled(direction, 0.0001D);
-                }
+                fragmentOrigin = getArmorExit(hit.box, hit.position, direction);
+            } else {
+                fragmentOrigin = hit.position.copy().addScaled(direction, 0.0001D);
             }
         }
         if (world.isClient()) {

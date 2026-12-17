@@ -32,9 +32,12 @@ public class JSONBullet extends AJSONMultiModelProvider {
         @JSONDescription("Set this to true to make this bullet not spawn, but consume ammo.")
         public boolean isBlank;
 
-        @JSONDescription("If true (the default), a collision triggers the explosive or fragmentation payload even when penetration succeeds. If false, penetrating hits do not detonate or produce fragments, but the final stopping hit always does. HEAT always stops on its first collision. Proximity and timed fuzes operate independently.")
+        @JSONDescription("If true, a hit immediately triggers the explosive or fragmentation payload. If false, the bullet just penetrates armor and keep flying. A stopping hit always triggers the payload immediately. HEAT always stops on its first collision. Proximity and air-burst fuzes operate independently.")
         @JsonAdapter(DefaultTrueBooleanAdapter.class)
         public boolean impactFuze = true;
+
+        @JSONDescription("Delay in ticks from the first successful armor penetration to detonation when impactFuze is false. Fractions of a tick are allowed. Further penetrations do not restart the timer. A stopping hit detonates immediately. Zero or negative values disable the timer.")
+        public double fuzeDelay;
 
         @JSONDescription("Number of fragment rays created when the bullet detonates. Defaults to 0, disabling fragments. A stopped armor hit produces fragments behind the armor only if penetration succeeds.")
         public int fragmentCount;

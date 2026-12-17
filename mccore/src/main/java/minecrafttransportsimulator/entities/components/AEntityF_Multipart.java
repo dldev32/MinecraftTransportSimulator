@@ -332,6 +332,12 @@ public abstract class AEntityF_Multipart<JSONDefinition extends AJSONPartProvide
     public EntityBullet.HitType attackProjectile(Damage damage, EntityBullet bullet, Collection<BoundingBoxHitResult> hitBoxes) {
         //Check all boxes for armor and see if we penetrated them.
         for (BoundingBoxHitResult hitEntry : hitBoxes) {
+            if (bullet != null && bullet.fuzeExpiresBefore(hitEntry.position)) {
+                break;
+            }
+            if (bullet != null && bullet.hasPenetrated(hitEntry.box)) {
+                continue;
+            }
             APart hitPart = getPartWithBox(hitEntry.box);
             AEntityF_Multipart<?> hitEntity = hitPart != null ? hitPart : this;
             boolean stopOnImpact = bullet != null && bullet.shouldStopOnImpact();
@@ -368,6 +374,9 @@ public abstract class AEntityF_Multipart<JSONDefinition extends AJSONPartProvide
                         //Bullet hit too much armor.
                         bullet.displayDebugMessage("HIT TOO MUCH ARMOR.  MAX PEN: " + (int) penetrationPotential);
                         return bullet.stopAtCollision(hitEntry, HitType.ARMOR, false);
+                    }
+                    if (armorThickness > 0 && !stopOnImpact) {
+                        bullet.onArmorPenetrated(hitEntry);
                     }
                 } else {
                     //Not a bullet, but hit armor, 100% stopping power with no damage.
